@@ -261,3 +261,38 @@ compression bf16 (prix : moins de précision).
 pour ne pas calculer deux fois la même chose. Sans `set_epoch`, l'ordre des
 images serait le même à chaque époque. Sans `no_sync`, on communiquerait
 8 fois au lieu d'une : même résultat, mais beaucoup plus lent.
+
+## EXO 5
+| Variante | Mo | ms | 1er appel (s) | Top-1 |
+|---|---|---|---|---|
+| fp32-eager | 94,3 | 55,9 | 0,1 | 0,998 |
+| fp32 | 94,3 | 37,8 | 47,8 | 0,998 |
+| bf16 | 47,2 | 20,9 | 6,3 | 0,998 |
+| int8 | 23,9 | 12,7 | 3,8 | 0,998 |
+
+**2)** Rapport 3,95 : biais et échelles restent en fp32. Le state_dict garde les anciens poids, donc trop gros.
+**3)** int8 ×3 plus rapide que le fp32 compilé, la bonne référence (même compilateur). Gain grâce à VNNI, pas d'AMX.
+**4)** Top-1 inchangé, mais tâche trop facile. Calib10 : accord 0,998, écart 0,101 ; calib200 : 1,0 et 0,093. Plus de calibration = meilleure échelle.
+**5)** 4 threads : ×3, pas ×4. int8 sur 1 thread ≈ fp32 sur 4 threads.
+**6)** La quantification dynamique ne touche que les couches linéaires, et un ResNet est surtout fait de convolutions.
+
+## Rapport final
+
+**1) Comparatif**
+| Config | Matériel | Données | img/s | Mém. (Go) | Époque (s) |
+|---|---|---|---|---|---|
+| ref fp32 | H100 | raw w3 | 728 | 5,95 | 18,9 |
+| bf16+cl+compile | H100 | synth | 4216 | 3,07 | – |
+| bf16+cl+compile (train) | H100 | small w3 | 1044 | – | 12,3 |
+| DDP x2 | 2×L4 | synth | 148 | – | – |
+| DDP x2 accum8+bf16 | 2×L4 | synth | 746 | – | – |
+| Inférence int8 | CPU 4 threads | – | 12,7 ms/img | 23,9 Mo | – |
+
+**2) Écart au DDP idéal** : les données sont synthétiques, donc pas de
+chargement. Presque toute la perte vient de la communication : 810 ms par
+all-reduce sur Ethernet 1 Gbit/s, contre 138 ms de calcul. La synchronisation coûte peu : le modèle t1 + t_c − t_rec prédit la mesure à 1 ms près.
+
+**3) Recommandation**
+Entraînement : bf16 + channels_last sur un seul GPU, images small, le plus de
+workers possible. compile seulement pour un entraînement long (plus de 1000 pas). Pas de DDP sur ce réseau.
+Déploiement CPU : int8 (4 fois plus petit, 3 fois plus rapide, même précision).
