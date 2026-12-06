@@ -223,3 +223,41 @@ La première époque est plus lente, car elle contient la compilation du modèle
 (environ 40 s) et le démarrage des workers.
 La seconde époque prend 12,3 s, contre 18,9 s pour ref-raw (exercice 1). L'accélération totale est donc d'environ **×1,5**.
 C'est beaucoup moins que le ×5,8 obtenu en synthétique, car avec de vraies images, c'est le chargement des données qui limite la vitesse.
+
+## EXO 4
+
+**1)** NCCL passe par **NET/Socket** (TCP, sans InfiniBand). Un all-reduce de
+102 Mo prend 878,7 ms, à 0,12 Go/s, soit environ 1 Gbit/s : c'est de
+l'**Ethernet 1 Gigabit**.
+
+**2)**
+
+| Config | Pas (ms) | img/s | S | E |
+|---|---|---|---|---|
+| l4-x1 | 138,2 | 463,1 | 1 | – |
+| l4-x2 | 865,3 | 147,9 | 0,32 | 0,16 |
+| l4-x2-bf16hook | 462,4 | 276,8 | 0,60 | 0,30 |
+| l4-x1-accum8 | 1051,3 | 487,0 | 1 | – |
+| l4-x2-accum8-bf16hook | 1372,6 | 746,1 | 1,53 | 0,77 |
+
+**3)** t_c ≈ 810 ms pour 94 Mo. Le temps mesuré (865 ms) est entre
+t1 + t_c (948 ms) et max(t1, t_c) (810 ms). Le recouvrement a caché environ
+83 ms de calcul.
+
+**4)** bf16-hook rend le pas 2 fois plus rapide, car on envoie 2 fois moins de
+données. Le risque : des gradients moins précis.
+
+**5)** Amdahl ne marche pas ici, car ajouter un GPU ajoute de la
+communication. Prédiction : 1051 + 405 − 83 ≈ 1373 ms. Mesuré : 1372,6 ms.
+
+**6)** Le DDP est rentable si le calcul dure longtemps par rapport à la
+communication. Leviers : l'accumulation (prix : un batch plus grand) et la
+compression bf16 (prix : moins de précision).
+
+**7)** AdamW : multiplier le taux d'apprentissage par la racine du facteur
+(×1,4 puis ×4). SGD : le multiplier par le facteur (×2 puis ×16).
+
+**8)** Même graine pour avoir le même modèle partout ; données différentes
+pour ne pas calculer deux fois la même chose. Sans `set_epoch`, l'ordre des
+images serait le même à chaque époque. Sans `no_sync`, on communiquerait
+8 fois au lieu d'une : même résultat, mais beaucoup plus lent.
