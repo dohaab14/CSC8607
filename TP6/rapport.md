@@ -142,3 +142,84 @@ Raw et small sont tous les deux **limités par le calcul**, pas par les données
 
 Meilleure configuration : raw-w3, avec 723,0 / 729,7 ≈ **99 %** du débit
 synthétique.
+
+## EXO 3
+**1) Mesures** (H100 entier, batch 64)
+
+| Config | Données | img/s | Mémoire (Go) | Compilation (s) |
+|---|---|---|---|---|
+| fp32 | synth | 731 | 5,95 | – |
+| tf32 | synth | 1666 | 5,93 | – |
+| bf16 | synth | 1996 | 3,29 | – |
+| bf16-cl | synth | 3269 | 3,29 | – |
+| bf16-cl-compile | synth | 4216 | 3,07 | 45,9 |
+| bf16-cl | raw w1 | 252 | 3,29 | – |
+| bf16-cl-compile | raw w1 | 283 | 3,07 | 4,8 |
+| bf16-cl | raw w3 | 1838 | 3,29 | – |
+| bf16-cl-compile | raw w3 | 1095 | 3,07 | 5,2 |
+| bf16-cl | small w1 | 449 | 3,29 | – |
+| bf16-cl-compile | small w1 | 336 | 3,07 | 4,2 |
+| bf16-cl | small w3 | 1643 | 3,29 | – |
+| bf16-cl-compile | small w3 | 2063 | 3,07 | 5,4 |
+
+**2)** fp32-synthetic donne 731,3 img/s et ref-synth 729,7 img/s : l'écart est
+de 0,2 %. Les mesures synthétiques sont donc très fiables. Un écart de moins
+de 1 % entre deux configurations ne veut rien dire.
+
+**3) Gain de chaque étape**
+- TF32 : ×2,3. Les convolutions fp32 utilisent enfin les Tensor Cores.
+- bf16 : ×1,2. Les nombres prennent 2 fois moins de place, donc moins de
+  données à déplacer en mémoire (la mémoire passe de 5,95 à 3,29 Go).
+- channels_last : ×1,6. C'est l'ordre des données que préfèrent les Tensor
+  Cores : plus besoin de les réorganiser avant chaque convolution.
+- compile : ×1,3. Plusieurs petites opérations sont fusionnées en une seule,
+  donc moins d'allers-retours en mémoire.
+- Au total : ×5,8 (de 731 à 4216 img/s).
+
+**4) Avec de vraies images**
+Avec de vraies images, on est toujours très en dessous du débit synthétique
+(3269 et 4216 img/s) : le GPU attend les images, donc **le goulot est le
+chargement**.
+- Avec 1 worker, j'avais prévu environ 257 img/s (raw) et 620 img/s (small).
+  Je mesure 252 et 449 : la prévision est bonne pour raw, un peu trop
+  optimiste pour small.
+- Avec 3 workers sur raw, j'avais prévu au plus 770 img/s, mais je mesure
+  1838. Ce résultat ne colle pas. Les mesures varient énormément
+  (de 1402 à 2651), donc elles ne sont pas fiables. Je n'ai pas
+  d'explication certaine.
+- compile ne rapporte rien quand le chargement limite : parfois c'est mieux,
+  parfois moins bien, au hasard du bruit.
+- Avec 1 worker, les mesures varient beaucoup (par exemple de 320 à 455),
+  car le CPU est partagé avec d'autres utilisateurs.
+- Lien avec Amdahl : si le chargement est la partie lente, accélérer le GPU
+  ne change presque rien au temps total.
+
+**5)** Un worker fournit environ 257 img/s (raw) ou 620 img/s (small).
+Pour suivre 4216 img/s, il faudrait environ 16 workers en raw et 7 en small.
+Les 30 cœurs d'un nœud arcadia suffiraient pour un seul H100, mais pas si le
+nœud est partagé entre plusieurs GPU.
+
+**6) Compilation**
+La première compilation prend 45,9 s, les suivantes seulement 4 à 5 s.
+PyTorch garde les noyaux déjà compilés dans un cache et les réutilise.
+Un pas dure 19,6 ms sans compile et 15,2 ms avec compile : on gagne 4,4 ms
+par pas.
+- Sans cache : 45,9 s / 4,4 ms ≈ 10 400 pas pour rentabiliser.
+- Avec cache : 5 s / 4,4 ms ≈ 1 100 pas.
+Deux époques font 402 pas : compile n'est **pas rentable** ici.
+
+**7)** Batch maximal en bf16 : 2200, contre 1128 en fp32, soit environ ×2.
+C'est ce que prédit le cours : les activations remplissent la mémoire, et en
+bf16 chaque nombre prend 2 octets au lieu de 4.
+
+**8) Entraînement court (bf16 + channels_last + compile, small, 3 workers)**
+
+| Époque | Temps (s) | img/s | Top-1 val |
+|---|---|---|---|
+| 0 | 50,1 | 257 | 0,990 |
+| 1 | 12,3 | 1044 | 0,996 |
+
+La première époque est plus lente, car elle contient la compilation du modèle
+(environ 40 s) et le démarrage des workers.
+La seconde époque prend 12,3 s, contre 18,9 s pour ref-raw (exercice 1). L'accélération totale est donc d'environ **×1,5**.
+C'est beaucoup moins que le ×5,8 obtenu en synthétique, car avec de vraies images, c'est le chargement des données qui limite la vitesse.
