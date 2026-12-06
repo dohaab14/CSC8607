@@ -42,7 +42,7 @@ def setup(args, device):
         model = model.to(memory_format=torch.channels_last)
     opt = torch.optim.AdamW(model.parameters(), lr=1e-3)
     amp_dtype = torch.bfloat16 if args.precision == "bf16" else None
-    fwd = torch.jit.trace(model, torch.randn(1, 3, 224, 224, device=device)) if args.compile else model
+    fwd = torch.compile(model) if args.compile else model
     return make_train_step(fwd, opt, nn.CrossEntropyLoss(), amp_dtype)
 
 
